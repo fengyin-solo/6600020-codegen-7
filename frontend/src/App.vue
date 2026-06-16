@@ -3,18 +3,25 @@
     <!-- Sidebar -->
     <div class="w-64 bg-gray-900 p-4 flex flex-col gap-3 border-r border-gray-800 overflow-y-auto">
       <h1 class="text-lg font-bold text-orange-400">Modbus 工业监控</h1>
+
       <div class="flex gap-2">
-        <button @click="startPoll" :disabled="store.isPolling" class="flex-1 bg-green-700 py-1.5 rounded text-xs hover:bg-green-600 disabled:opacity-50">
+        <button @click="startPoll" :disabled="store.isPolling || store.isReplayMode" class="flex-1 bg-green-700 py-1.5 rounded text-xs hover:bg-green-600 disabled:opacity-50">
           {{ store.isPolling ? '采集中...' : '开始采集' }}
         </button>
         <button @click="stopPoll" :disabled="!store.isPolling" class="flex-1 bg-red-700 py-1.5 rounded text-xs hover:bg-red-600 disabled:opacity-50">
           停止
         </button>
       </div>
-      <div>
+
+      <div v-if="!store.isReplayMode">
         <label class="text-gray-400 text-xs">轮询间隔: {{ store.pollInterval }}ms</label>
         <input type="range" v-model.number="store.pollInterval" min="200" max="5000" step="100" class="w-full" />
       </div>
+
+      <button v-if="!store.isReplayMode" @click="store.enterReplayMode()"
+        class="bg-cyan-800 py-1.5 rounded text-xs hover:bg-cyan-700 text-cyan-200">
+        ⏪ 历史回放
+      </button>
 
       <h3 class="text-gray-400 text-xs mt-2">设备列表</h3>
       <div v-for="d in store.devices" :key="d.id" @click="store.selectedDevice = d"
@@ -27,7 +34,7 @@
         <div class="text-xs text-gray-500">{{ d.ip }}:{{ d.port }} [{{ d.slaveId }}]</div>
       </div>
 
-      <div v-if="store.criticalAlarms.length" class="bg-red-900/50 rounded p-2 mt-2">
+      <div v-if="!store.isReplayMode && store.criticalAlarms.length" class="bg-red-900/50 rounded p-2 mt-2">
         <h4 class="text-red-400 text-xs font-bold">⚠ 严重告警 {{ store.criticalAlarms.length }}</h4>
         <div v-for="a in store.criticalAlarms.slice(0, 3)" :key="a.id" class="text-xs text-red-300 mt-1 truncate">
           {{ a.message }}
@@ -35,34 +42,54 @@
       </div>
 
       <div class="text-xs text-gray-600 mt-auto">
-        在线: {{ store.onlineDevices.length }}/{{ store.devices.length }}
+        {{ store.isReplayMode ? '回放模式' : '实时模式' }} · 在线: {{ store.onlineDevices.length }}/{{ store.devices.length }}
       </div>
     </div>
 
     <!-- Main Dashboard -->
     <div class="flex-1 flex flex-col gap-3 p-4 overflow-y-auto">
+
+      <!-- Replay Control Panel (top, when in replay mode) -->
+      <HistoryReplay v-if="store.isReplayMode" />
+
       <!-- Register Gauges -->
       <div class="grid grid-cols-4 gap-3">
-        <div v-for="d in store.devices" :key="d.id" v-for="r in d.registers" :k="r.address"
-          class="bg-gray-900 rounded-xl p-3">
-          <div class="text-xs text-gray-400">{{ d.name }}</div>
-          <div class="text-2xl font-bold" :class="d.online ? 'text-orange-400' : 'text-gray-600'">
-            {{ typeof r.value === 'number' ? r.value.toFixed(r.value > 100 ? 0 : 1) : r.value ? 'ON' : 'OFF' }}
-          </div>
-          <div class="text-xs text-gray-500">{{ r.name }} {{ r.unit }}</div>
-        </div>
+        <template v-if="!store.isReplayMode">
+          <template v-for="d in store.devices" :key="d.id">
+            <div v-for="r in d.registers" :key="`${d.id}_${r.address}`"
+              class="bg-gray-900 rounded-xl p-3">
+              <div class="text-xs text-gray-400">{{ d.name }}</div>
+              <div class="text-2xl font-bold" :class="d.online ? 'text-orange-400' : 'text-gray-600'">
+                {{ typeof r.value === 'number' ? r.value.toFixed(r.value > 100 ? 0 : 1) : r.value ? 'ON' : 'OFF' }}
+              </div>
+              <div class="text-xs text-gray-500">{{ r.name }} {{ r.unit }}</div>
+            </div>
+          </template>
+        </template>
+        <template v-else>
+          <template v-for="dev in (store.currentReplaySnapshot?.devices || [])" :key="dev.device_id">
+            <div v-for="reg in dev.registers" :key="`${dev.device_id}_${reg.address}`"
+              class="bg-gray-900 rounded-xl p-3">
+              <div class="text-xs text-gray-400">{{ dev.device_name }}</div>
+              <div class="text-2xl font-bold text-cyan-400">
+                {{ typeof reg.value === 'number' ? (reg.value > 100 ? reg.value.toFixed(0) : reg.value.toFixed(1)) : reg.value ? 'ON' : 'OFF' }}
+              </div>
+              <div class="text-xs text-gray-500">{{ reg.name }} {{ reg.unit }}</div>
+            </div>
+          </template>
+        </template>
       </div>
 
       <!-- Chart -->
       <div class="bg-gray-900 rounded-xl p-3 flex-1">
         <h3 class="text-sm text-gray-400 mb-2">
-          实时趋势 — {{ store.selectedDevice?.name || '选择设备' }}
+          {{ store.isReplayMode ? '回放趋势' : '实时趋势' }} — {{ store.selectedDevice?.name || '选择设备' }}
         </h3>
         <TrendChart />
       </div>
 
-      <!-- Alarm List -->
-      <div class="bg-gray-900 rounded-xl p-3 max-h-48 overflow-y-auto">
+      <!-- Alarm List / Replay Timeline -->
+      <div v-if="!store.isReplayMode" class="bg-gray-900 rounded-xl p-3 max-h-48 overflow-y-auto">
         <h3 class="text-sm text-gray-400 mb-2">告警记录</h3>
         <div v-for="a in store.alarms.slice(0, 10)" :key="a.id"
           class="flex justify-between text-xs bg-gray-800 rounded p-2 mb-1"
@@ -74,6 +101,9 @@
           </div>
         </div>
       </div>
+      <div v-else class="max-h-64 overflow-y-auto">
+        <ReplayTimeline />
+      </div>
     </div>
   </div>
 </template>
@@ -82,6 +112,8 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useModbusStore } from './store/modbus'
 import TrendChart from './components/TrendChart.vue'
+import HistoryReplay from './components/HistoryReplay.vue'
+import ReplayTimeline from './components/ReplayTimeline.vue'
 
 const store = useModbusStore()
 let timer: number | null = null

@@ -26,3 +26,40 @@ export interface Alarm {
   timestamp: number
   acknowledged: boolean
 }
+
+export interface DeviceSnapshot {
+  device_id: string
+  device_name: string
+  timestamp: number
+  registers: { address: number; name: string; type: string; value: number; unit: string }[]
+}
+
+export interface HistorySnapshot {
+  timestamp: number
+  devices: DeviceSnapshot[]
+}
+
+export interface AlarmRecord {
+  id: string
+  device_id: string
+  register_name: string
+  message: string
+  level: string
+  timestamp: number
+  acknowledged: boolean
+}
+
+export interface ReplayData {
+  snapshots: HistorySnapshot[]
+  alarms: AlarmRecord[]
+  start_time: number
+  end_time: number
+}
+
+export interface HistoryRange {
+  has_data: boolean
+  earliest?: number
+  latest?: number
+  snapshot_count?: number
+  alarm_count?: number
+}
